@@ -1,3 +1,6 @@
+mod days;
+pub mod util;
+
 fn main() {
-    println!("Hello, world!");
+    days::d01::solve();
 }
