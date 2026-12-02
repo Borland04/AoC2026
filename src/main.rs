@@ -10,17 +10,33 @@ fn main() {}
 
 #[cfg(test)]
 mod tests {
-    use super::days;
+    use super::days::*;
+
+    // # D01
 
     #[test]
     fn d01_1() {
-        let result = days::d01::solve_1();
-        println!("D01 S1: {result}");
+        let result = d01::solve_1();
+        println!("🦜 D01 S1: {result}");
     }
 
     #[test]
     fn d01_2() {
-        let result = days::d01::solve_2();
-        println!("D01 S2: {result}");
+        let result = d01::solve_2();
+        println!("🦜 D01 S2: {result}");
+    }
+
+    // # D02
+
+    #[test]
+    fn d02_1() {
+        let result = d02::solve_1();
+        println!("🦜 D02 S1: {result}");
+    }
+
+    #[test]
+    fn d02_2() {
+        let result = d02::solve_2();
+        println!("🦜 D02 S2: {result}");
     }
 }
