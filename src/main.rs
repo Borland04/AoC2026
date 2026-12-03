@@ -39,4 +39,18 @@ mod tests {
         let result = d02::solve_2();
         println!("🦜 D02 S2: {result}");
     }
+
+    // # D03
+
+    #[test]
+    fn d03_1() {
+        let result = d03::solve_1();
+        println!("🦜 D03 S1: {result}");
+    }
+
+    #[test]
+    fn d03_2() {
+        let result = d03::solve_2();
+        println!("🦜 03 S2: {result}");
+    }
 }
