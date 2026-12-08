@@ -1,4 +1,7 @@
-use std::{cmp::Ordering, collections::HashMap, sync::LazyLock};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use regex::Regex;
 
@@ -14,11 +17,12 @@ static BETWEEN_REGEX: LazyLock<Regex> =
 static SHOVEL: &str = "SHOVEL";
 static X: &str = "X";
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Clone)]
 enum Instruction {
     At(String, i32, i32),
     From(String, i32, i32, String),
     Between(String, String, String),
+    Eq(String, String),
 }
 
 pub fn solve_1() -> String {
@@ -33,8 +37,17 @@ pub fn solve_1() -> String {
 pub fn solve_2() -> String {
     let input = read_input(7, false);
 
+    let mut target_instructions: Vec<Instruction> = input
+        .iter()
+        .map(|i| parse_instruction(i).unwrap_or_else(|| panic!("Unable to parse instruction {i}")))
+        .collect();
+
+    insert_eq_instructions(&mut target_instructions);
+
     let mut memory: HashMap<String, (i32, i32)> = HashMap::new();
-    let result = evaluate(X, &input, &mut memory).unwrap_or_else(|err| panic!("{}", err));
+    let result = evaluate_v3(X, &target_instructions, &mut memory, &[])
+        .unwrap_or_else(|err| panic!("{}", err));
+    println!("{result:?}");
 
     format!("{},{}", result.0, result.1)
 }
@@ -109,6 +122,7 @@ fn evaluate(
             },
             err => err,
         },
+        _ => Err("Should not happen in puzzle 1".to_owned()),
     };
 
     if let Ok(res) = result {
@@ -128,6 +142,36 @@ enum Expr {
     Div2(Box<Expr>),
 }
 
+impl PartialEq for Expr {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Var(l0), Self::Var(r0)) => l0 == r0,
+            (Self::Literal(l0), Self::Literal(r0)) => l0 == r0,
+            (Self::Negate(l0), Self::Negate(r0)) => l0 == r0,
+            (Self::Sum(l0), Self::Sum(r0)) => {
+                if l0.len() != r0.len() {
+                    return false;
+                }
+
+                let mut r_clone = r0.clone();
+                for l in l0 {
+                    for ri in 0..r_clone.len() {
+                        if &r_clone[ri] == l {
+                            r_clone.swap_remove(ri);
+                            continue;
+                        }
+                    }
+                }
+
+                r_clone.is_empty()
+            }
+            (Self::Mul2(l0), Self::Mul2(r0)) => l0 == r0,
+            (Self::Div2(l0), Self::Div2(r0)) => l0 == r0,
+            _ => false,
+        }
+    }
+}
+
 fn evaluate_v2<'a>(
     target: &str,
     all_instructions: &'a [String],
@@ -145,6 +189,7 @@ fn evaluate_v2<'a>(
     let mut result = vec![Expr::Var(target.to_owned())];
 
     for target_instruction in target_instructions {
+        //println!("DBG: parsing {target_instruction}");
         let mut new_visited = visited_instructions.to_owned();
         new_visited.push(target_instruction);
 
@@ -197,19 +242,166 @@ fn evaluate_v2<'a>(
 
 fn simplify(expr: Expr) -> Expr {
     match expr {
-        Expr::Var(_) => expr,
-        Expr::Literal(_) => expr,
         Expr::Negate(sub) => match simplify(*sub) {
-            Expr::Literal((x, y)) => Expr::Literal((-1 * x, -1 * y)),
-            s => Expr::Negate(Box::new(s)),
+            Expr::Sum(sub_sum) => Expr::Sum(
+                sub_sum
+                    .into_iter()
+                    .map(|s| Expr::Negate(Box::new(s)))
+                    .collect(),
+            ),
+            Expr::Negate(sub_negate) => *sub_negate,
+            e => Expr::Negate(Box::new(e)),
         },
         Expr::Mul2(sub) => Expr::Mul2(Box::new(simplify(*sub))),
         Expr::Div2(sub) => Expr::Div2(Box::new(simplify(*sub))),
         Expr::Sum(sub) => {
-            let ss: Vec<_> = sub.into_iter().map(|s| simplify(s)).collect();
-            let mut new_sub = Vec::new();
+            let flattened = sub
+                .into_iter()
+                .map(simplify)
+                .fold(Vec::<Expr>::new(), |mut acc, e| {
+                    match e {
+                        Expr::Sum(mut sub_e) => acc.append(&mut sub_e),
+                        _ => acc.push(e),
+                    }
+                    acc
+                });
+            Expr::Sum(flattened.to_owned())
+        }
+        _ => expr,
+    }
+}
 
-            simplify
+fn insert_eq_instructions(instructions: &mut Vec<Instruction>) {
+    let between_instructions: Vec<_> = instructions
+        .iter()
+        .filter(|i| matches!(i, Instruction::Between(_, _, _)))
+        .cloned()
+        .collect();
+
+    for i in 0..between_instructions.len() - 1 {
+        let l = &between_instructions[i];
+        for r in between_instructions.iter().skip(i + 1) {
+            match (l, r) {
+                (Instruction::Between(nl, al, bl), Instruction::Between(nr, ar, br))
+                    if nl == nr && al == ar =>
+                {
+                    instructions.push(Instruction::Eq(bl.clone(), br.clone()));
+                }
+                (Instruction::Between(nl, al, bl), Instruction::Between(nr, ar, br))
+                    if nl == nr && bl == br =>
+                {
+                    instructions.push(Instruction::Eq(al.clone(), ar.clone()));
+                }
+                (Instruction::Between(nl, al, bl), Instruction::Between(nr, ar, br))
+                    if al == ar && bl == br =>
+                {
+                    instructions.push(Instruction::Eq(nl.clone(), nr.clone()));
+                }
+
+                // Cross-relations (a to b and b to a)
+                (Instruction::Between(nl, al, bl), Instruction::Between(nr, ar, br))
+                    if nl == nr && al == br =>
+                {
+                    instructions.push(Instruction::Eq(ar.clone(), bl.clone()));
+                }
+                (Instruction::Between(nl, al, bl), Instruction::Between(nr, ar, br))
+                    if nl == nr && bl == ar =>
+                {
+                    instructions.push(Instruction::Eq(al.clone(), br.clone()));
+                }
+                _ => {}
+            }
         }
     }
+}
+
+fn evaluate_v3<'a>(
+    target: &str,
+    all_instructions: &'a [Instruction],
+    memory: &mut HashMap<String, (i32, i32)>,
+    visited_instructions: &[&'a Instruction],
+) -> Result<(i32, i32), String> {
+    //println!("# Evaluating {target}:");
+    if memory.contains_key(target) {
+        return Ok(memory[target]);
+    }
+
+    for instruction in all_instructions {
+        if visited_instructions.contains(&instruction) {
+            continue;
+        }
+
+        let mut new_visited = visited_instructions.to_owned();
+        new_visited.push(instruction);
+        let result = match instruction {
+            // Direct instructions, where target == name
+            Instruction::At(name, x, y) if *name == *target => Ok((*x, *y)),
+            Instruction::From(name, dx, dy, from) if *name == *target => {
+                //println!("Trying {instruction:?}");
+                match evaluate_v3(from, all_instructions, memory, &new_visited) {
+                    Ok((fx, fy)) => Ok((fx + dx, fy + dy)),
+                    err => err,
+                }
+            }
+            Instruction::Between(n, a, b) if *n == *target => {
+                //println!("Trying {instruction:?}");
+                match evaluate_v3(a, all_instructions, memory, &new_visited) {
+                    Ok((ax, ay)) => match evaluate_v3(b, all_instructions, memory, &new_visited) {
+                        Ok((bx, by)) => Ok(((ax + bx) / 2, (ay + by) / 2)),
+                        err => err,
+                    },
+                    err => err,
+                }
+            }
+            Instruction::Eq(n, n2) if *n == *target => {
+                //println!("Trying {instruction:?}");
+                evaluate_v3(n2, all_instructions, memory, &new_visited)
+            }
+            Instruction::Eq(n, n2) if *n2 == *target => {
+                //println!("Trying {instruction:?}");
+                evaluate_v3(n, all_instructions, memory, &new_visited)
+            }
+
+            // Inderect Instructions
+            Instruction::From(name, dx, dy, from) if *from == *target => {
+                //println!("Trying {instruction:?}");
+                match evaluate_v3(name, all_instructions, memory, &new_visited) {
+                    Ok((nx, ny)) => Ok((nx - dx, ny - dy)),
+                    err => err,
+                }
+            }
+            Instruction::Between(n, a, b) if *a == *target => {
+                //println!("Trying {instruction:?}");
+                match evaluate_v3(n, all_instructions, memory, &new_visited) {
+                    Ok((nx, ny)) => match evaluate_v3(b, all_instructions, memory, &new_visited) {
+                        Ok((bx, by)) => Ok((nx * 2 - bx, ny * 2 - by)),
+                        err => err,
+                    },
+                    err => err,
+                }
+            }
+            Instruction::Between(n, a, b) if *b == *target => {
+                //println!("Trying {instruction:?}");
+                match evaluate_v3(n, all_instructions, memory, &new_visited) {
+                    Ok((nx, ny)) => match evaluate_v3(a, all_instructions, memory, &new_visited) {
+                        Ok((ax, ay)) => Ok((nx * 2 - ax, ny * 2 - ay)),
+                        err => err,
+                    },
+                    err => err,
+                }
+            }
+            _ => {
+                continue;
+            }
+        };
+
+        //println!("Tried {instruction:?}. Succeed - {}", result.is_ok());
+
+        if let Ok(pos) = result {
+            memory.insert(target.to_owned(), pos);
+            return result;
+        }
+    }
+
+    Err(format!("Failed to evaluate {target}"))
 }
