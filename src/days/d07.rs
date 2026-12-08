@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::LazyLock};
+use std::{cmp::Ordering, collections::HashMap, sync::LazyLock};
 
 use regex::Regex;
 
@@ -80,9 +80,9 @@ fn parse_instruction(instruction: &str) -> Option<Instruction> {
     None
 }
 
-fn evaluate<'a>(
+fn evaluate(
     target: &str,
-    all_instructions: &'a [String],
+    all_instructions: &[String],
     memory: &mut HashMap<String, (i32, i32)>,
 ) -> Result<(i32, i32), String> {
     if memory.contains_key(target) {
@@ -95,7 +95,7 @@ fn evaluate<'a>(
         .ok_or(format!("Unable to find instruction for {target}"))
         .and_then(|i| parse_instruction(i).ok_or(format!("Unable to parse instruction {i}")))?;
 
-    match target_instruction {
+    let result = match target_instruction {
         // Direct instructions, where target == name
         Instruction::At(_, x, y) => Ok((x, y)),
         Instruction::From(_, dx, dy, from) => match evaluate(&from, all_instructions, memory) {
@@ -109,5 +109,107 @@ fn evaluate<'a>(
             },
             err => err,
         },
+    };
+
+    if let Ok(res) = result {
+        memory.insert(target.to_owned(), res);
+    }
+
+    result
+}
+
+#[derive(Debug, Clone)]
+enum Expr {
+    Var(String),
+    Literal((i32, i32)),
+    Negate(Box<Expr>),
+    Sum(Vec<Expr>),
+    Mul2(Box<Expr>),
+    Div2(Box<Expr>),
+}
+
+fn evaluate_v2<'a>(
+    target: &str,
+    all_instructions: &'a [String],
+    visited_instructions: &[&'a str],
+) -> Vec<Expr> {
+    let target_instructions: Vec<_> = all_instructions
+        .iter()
+        .filter(|i| {
+            let mut words = i.split(" ");
+            words.any(|w| w == target)
+        })
+        .filter(|&i| !visited_instructions.contains(&i.as_str()))
+        .collect();
+
+    let mut result = vec![Expr::Var(target.to_owned())];
+
+    for target_instruction in target_instructions {
+        let mut new_visited = visited_instructions.to_owned();
+        new_visited.push(target_instruction);
+
+        let instruction = parse_instruction(target_instruction)
+            .unwrap_or_else(|| panic!("Unable to parse instruction {target_instruction}"));
+
+        let sub_results = match instruction {
+            // Direct instructions
+            Instruction::At(_, x, y) => {
+                vec![Expr::Literal((x, y))]
+            }
+            Instruction::From(name, dx, dy, from) if *target == name => {
+                let sub_exprs = evaluate_v2(&from, all_instructions, &new_visited);
+                sub_exprs
+                    .into_iter()
+                    .map(|se| Expr::Sum(vec![se, Expr::Literal((dx, dy))]))
+                    .collect()
+            }
+
+            Instruction::Between(name, a, b) if *target == name => {
+                let a_exprs = evaluate_v2(&a, all_instructions, &new_visited);
+                let b_exprs = evaluate_v2(&b, all_instructions, &new_visited);
+
+                let mut subs = Vec::new();
+                for ae in &a_exprs {
+                    for be in &b_exprs {
+                        subs.push(Expr::Div2(Box::new(Expr::Sum(vec![
+                            ae.clone(),
+                            be.clone(),
+                        ]))));
+                    }
+                }
+                subs
+            }
+            _ => todo!(),
+        };
+
+        for sub in sub_results {
+            let simplified = simplify(sub);
+            if let Expr::Literal(_) = simplified {
+                return vec![simplified];
+            }
+
+            result.push(simplified);
+        }
+    }
+
+    result
+}
+
+fn simplify(expr: Expr) -> Expr {
+    match expr {
+        Expr::Var(_) => expr,
+        Expr::Literal(_) => expr,
+        Expr::Negate(sub) => match simplify(*sub) {
+            Expr::Literal((x, y)) => Expr::Literal((-1 * x, -1 * y)),
+            s => Expr::Negate(Box::new(s)),
+        },
+        Expr::Mul2(sub) => Expr::Mul2(Box::new(simplify(*sub))),
+        Expr::Div2(sub) => Expr::Div2(Box::new(simplify(*sub))),
+        Expr::Sum(sub) => {
+            let ss: Vec<_> = sub.into_iter().map(|s| simplify(s)).collect();
+            let mut new_sub = Vec::new();
+
+            simplify
+        }
     }
 }
