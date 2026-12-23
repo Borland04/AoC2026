@@ -151,4 +151,17 @@ mod tests {
         let result = d10::solve_2();
         println!("🦜 10 S2: {result}");
     }
+    // # D11
+
+    #[test]
+    fn d11_1() {
+        let result = d11::solve_1();
+        println!("🦜 D11 S1: {result}");
+    }
+
+    #[test]
+    fn d11_2() {
+        let result = d11::solve_2();
+        println!("🦜 11 S2: {result}");
+    }
 }
